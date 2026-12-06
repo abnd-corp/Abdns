@@ -118,10 +118,11 @@ fn client(name: &str, ip: Option<IpAddr>) -> Result<Https> {
     http.set_connect_timeout(Some(CONNECT_TIMEOUT));
     http.set_keepalive(Some(Duration::from_secs(30)));
     http.set_nodelay(true);
-    // ring : se compile partout (Windows et musl compris) sans outil externe ; certificats
-    // vérifiés par le système (trousseau, magasin de Windows, certificats de la distribution).
+    // aws-lc-rs avec `prefer-post-quantum` : X25519MLKEM768 en premier, X25519 si le serveur ne le
+    // propose pas (ADR 0008). Certificats vérifiés par le système (trousseau, magasin de Windows,
+    // certificats de la distribution).
     let https = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_provider_and_platform_verifier(rustls::crypto::ring::default_provider())
+        .with_provider_and_platform_verifier(rustls::crypto::aws_lc_rs::default_provider())
         .with_context(|| format!("{name}: cannot build the TLS client"))?
         .https_only()
         .enable_all_versions()
