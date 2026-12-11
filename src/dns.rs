@@ -200,15 +200,22 @@ fn ttl(msg: &[u8], at: usize) -> u32 {
     u32::from_be_bytes([msg[at], msg[at + 1], msg[at + 2], msg[at + 3]])
 }
 
-/// Clé de cache : question en minuscules, type, classe, bits DO (EDNS) et CD.
+/// Clé de cache : nom en minuscules, type et classe intacts, opcode et drapeaux RD, AD, CD, DO.
 pub fn cache_key(query: &[u8]) -> Option<Vec<u8>> {
     if count(query, 4) != 1 {
         return None;
     }
-    let end = skip_name(query, HEADER)? + 4;
-    let mut key: Vec<u8> = query.get(HEADER..end)?.iter().map(u8::to_ascii_lowercase).collect();
-    let dnssec_ok = records(query)?.iter().any(|r| r.rtype == OPT && ttl(query, r.ttl_at) & 0x8000 != 0);
-    key.push(u8::from(dnssec_ok) | (query[3] & 0x10));
+    let end = skip_name(query, HEADER)?;
+    let question = query.get(HEADER..end + 4)?;
+    let records = records(query)?;
+    if records.iter().any(|r| r.rtype == OPT && !r.data.is_empty()) {
+        return None;
+    }
+    let mut key = question.to_vec();
+    key[..end - HEADER].make_ascii_lowercase();
+    let dnssec_ok = records.iter().any(|r| r.rtype == OPT && ttl(query, r.ttl_at) & 0x8000 != 0);
+    key.push(u8::from(dnssec_ok) | (query[3] & 0x30));
+    key.push(query[2] & 0x79);
     Some(key)
 }
 
@@ -306,6 +313,12 @@ mod tests {
         let plain = cache_key(&query(1, "Example.COM", 1)).unwrap();
         assert_eq!(plain, cache_key(&query(2, "example.com", 1)).unwrap());
         assert_ne!(plain, cache_key(&query(1, "example.com", 28)).unwrap());
+        assert_ne!(cache_key(&query(1, "example.com", 65)), cache_key(&query(1, "example.com", 97)));
+        let mut with_option = with_opt(query(1, "example.com", 1), 1232, false);
+        let size = with_option.len();
+        with_option[size - 1] = 4;
+        with_option.extend_from_slice(&[0, 12, 0, 0]);
+        assert!(cache_key(&with_option).is_none());
         let dnssec = cache_key(&with_opt(query(1, "example.com", 1), 1232, true)).unwrap();
         assert_ne!(plain, dnssec);
         assert_eq!(plain, cache_key(&with_opt(query(1, "example.com", 1), 1232, false)).unwrap());
